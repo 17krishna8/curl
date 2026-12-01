@@ -254,3 +254,179 @@ BOOL WINAPI CryptDestroyHash(HCRYPTHASH hHash)
   free(h);
   return TRUE;
 }
+
+/*
+ * CNG (BCrypt) hash provider mocks
+ */
+
+#define MOCK_MAGIC_BCRYPT_ALG   0x4D424341 /* "MBCA" */
+#define MOCK_MAGIC_BCRYPT_HASH  0x4D424348 /* "MBCH" */
+
+#define MOCK_STATUS_SUCCESS             ((NTSTATUS)0x00000000L)
+#define MOCK_STATUS_UNSUCCESSFUL        ((NTSTATUS)0xC0000001L)
+#define MOCK_STATUS_INVALID_HANDLE      ((NTSTATUS)0xC0000008L)
+#define MOCK_STATUS_INVALID_PARAMETER   ((NTSTATUS)0xC000000DL)
+#define MOCK_STATUS_NO_MEMORY           ((NTSTATUS)0xC0000017L)
+#define MOCK_STATUS_NOT_FOUND           ((NTSTATUS)0xC0000225L)
+
+typedef struct mock_bcrypt_alg {
+  uint32_t magic;
+  const EVP_MD *md;
+} mock_bcrypt_alg_t;
+
+typedef struct mock_bcrypt_hash {
+  uint32_t magic;
+  EVP_MD_CTX *mdctx;
+} mock_bcrypt_hash_t;
+
+NTSTATUS WINAPI BCryptOpenAlgorithmProvider(BCRYPT_ALG_HANDLE *phAlgorithm,
+                                            LPCWSTR pszAlgId,
+                                            LPCWSTR pszImplementation,
+                                            ULONG dwFlags)
+{
+  const EVP_MD *md;
+  mock_bcrypt_alg_t *alg;
+  (void)pszImplementation;
+  (void)dwFlags;
+
+  if(!phAlgorithm || !pszAlgId)
+    return MOCK_STATUS_INVALID_PARAMETER;
+
+  if(wcscmp(pszAlgId, BCRYPT_SHA256_ALGORITHM) == 0)
+    md = EVP_sha256();
+  else if(wcscmp(pszAlgId, BCRYPT_MD5_ALGORITHM) == 0)
+    md = EVP_md5();
+  else if(wcscmp(pszAlgId, BCRYPT_SHA1_ALGORITHM) == 0)
+    md = EVP_sha1();
+  else if(wcscmp(pszAlgId, BCRYPT_SHA512_ALGORITHM) == 0)
+    md = EVP_sha512();
+  else
+    return MOCK_STATUS_NOT_FOUND;
+
+  alg = calloc(1, sizeof(mock_bcrypt_alg_t));
+  if(!alg)
+    return MOCK_STATUS_NO_MEMORY;
+
+  alg->magic = MOCK_MAGIC_BCRYPT_ALG;
+  alg->md = md;
+  *phAlgorithm = (BCRYPT_ALG_HANDLE)alg;
+  return MOCK_STATUS_SUCCESS;
+}
+
+NTSTATUS WINAPI BCryptCloseAlgorithmProvider(BCRYPT_ALG_HANDLE hAlgorithm,
+                                             ULONG dwFlags)
+{
+  mock_bcrypt_alg_t *alg = (mock_bcrypt_alg_t *)hAlgorithm;
+  (void)dwFlags;
+
+  if(!alg || alg->magic != MOCK_MAGIC_BCRYPT_ALG)
+    return MOCK_STATUS_INVALID_HANDLE;
+
+  alg->magic = 0;
+  free(alg);
+  return MOCK_STATUS_SUCCESS;
+}
+
+NTSTATUS WINAPI BCryptCreateHash(BCRYPT_ALG_HANDLE hAlgorithm,
+                                 BCRYPT_HASH_HANDLE *phHash,
+                                 PUCHAR pbHashObject,
+                                 ULONG cbHashObject,
+                                 PUCHAR pbSecret,
+                                 ULONG cbSecret,
+                                 ULONG dwFlags)
+{
+  mock_bcrypt_alg_t *alg = (mock_bcrypt_alg_t *)hAlgorithm;
+  mock_bcrypt_hash_t *h;
+  (void)pbHashObject;
+  (void)cbHashObject;
+  (void)pbSecret;
+  (void)cbSecret;
+  (void)dwFlags;
+
+  if(!alg || alg->magic != MOCK_MAGIC_BCRYPT_ALG)
+    return MOCK_STATUS_INVALID_HANDLE;
+  if(!phHash)
+    return MOCK_STATUS_INVALID_PARAMETER;
+
+  h = calloc(1, sizeof(mock_bcrypt_hash_t));
+  if(!h)
+    return MOCK_STATUS_NO_MEMORY;
+
+  h->mdctx = EVP_MD_CTX_new();
+  if(!h->mdctx) {
+    free(h);
+    return MOCK_STATUS_NO_MEMORY;
+  }
+
+  if(!EVP_DigestInit_ex(h->mdctx, alg->md, NULL)) {
+    EVP_MD_CTX_free(h->mdctx);
+    free(h);
+    return MOCK_STATUS_UNSUCCESSFUL;
+  }
+
+  h->magic = MOCK_MAGIC_BCRYPT_HASH;
+  *phHash = (BCRYPT_HASH_HANDLE)h;
+  return MOCK_STATUS_SUCCESS;
+}
+
+NTSTATUS WINAPI BCryptHashData(BCRYPT_HASH_HANDLE hHash,
+                               PUCHAR pbInput,
+                               ULONG cbInput,
+                               ULONG dwFlags)
+{
+  mock_bcrypt_hash_t *h = (mock_bcrypt_hash_t *)hHash;
+  (void)dwFlags;
+
+  if(!h || h->magic != MOCK_MAGIC_BCRYPT_HASH)
+    return MOCK_STATUS_INVALID_HANDLE;
+  if(!cbInput)
+    return MOCK_STATUS_SUCCESS;
+  if(!pbInput)
+    return MOCK_STATUS_INVALID_PARAMETER;
+
+  if(!EVP_DigestUpdate(h->mdctx, pbInput, (size_t)cbInput))
+    return MOCK_STATUS_UNSUCCESSFUL;
+
+  return MOCK_STATUS_SUCCESS;
+}
+
+NTSTATUS WINAPI BCryptFinishHash(BCRYPT_HASH_HANDLE hHash,
+                                 PUCHAR pbOutput,
+                                 ULONG cbOutput,
+                                 ULONG dwFlags)
+{
+  mock_bcrypt_hash_t *h = (mock_bcrypt_hash_t *)hHash;
+  unsigned int outlen = 0;
+  int mdsize;
+  (void)dwFlags;
+
+  if(!h || h->magic != MOCK_MAGIC_BCRYPT_HASH)
+    return MOCK_STATUS_INVALID_HANDLE;
+  if(!pbOutput)
+    return MOCK_STATUS_INVALID_PARAMETER;
+
+  mdsize = EVP_MD_CTX_size(h->mdctx);
+  if(mdsize < 0 || cbOutput != (ULONG)mdsize)
+    return MOCK_STATUS_INVALID_PARAMETER;
+
+  if(!EVP_DigestFinal_ex(h->mdctx, pbOutput, &outlen))
+    return MOCK_STATUS_UNSUCCESSFUL;
+
+  return MOCK_STATUS_SUCCESS;
+}
+
+NTSTATUS WINAPI BCryptDestroyHash(BCRYPT_HASH_HANDLE hHash)
+{
+  mock_bcrypt_hash_t *h = (mock_bcrypt_hash_t *)hHash;
+
+  if(!h || h->magic != MOCK_MAGIC_BCRYPT_HASH)
+    return MOCK_STATUS_INVALID_HANDLE;
+
+  h->magic = 0;
+  if(h->mdctx) {
+    EVP_MD_CTX_free(h->mdctx);
+    h->mdctx = NULL;
+  }
+  free(h);
+  return MOCK_STATUS_SUCCESS;
+}

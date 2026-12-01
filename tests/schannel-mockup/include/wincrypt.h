@@ -309,6 +309,7 @@ DWORD WINAPI CertGetNameStringW(PCCERT_CONTEXT pCertContext, DWORD dwType,
 #define szOID_SUBJECT_ALT_NAME          "2.5.29.7"
 #define szOID_SUBJECT_ALT_NAME2         "2.5.29.17"
 #define szOID_PKIX_KP_SERVER_AUTH       "1.3.6.1.5.5.7.3.1"
+#define szOID_PKIX_KP_CLIENT_AUTH       "1.3.6.1.5.5.7.3.2"
 
 /*
  * Alternate Names

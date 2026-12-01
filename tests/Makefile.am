@@ -59,6 +59,7 @@ SCHANNEL_MOCKUP = \
   schannel-mockup/autogen.sh \
   schannel-mockup/configure.ac \
   schannel-mockup/include/.checksrc \
+  schannel-mockup/include/bcrypt.h \
   schannel-mockup/include/curl_win32.h \
   schannel-mockup/include/ntsecapi.h \
   schannel-mockup/include/schannel.h \

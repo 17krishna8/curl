@@ -54,6 +54,7 @@ set(CSOURCES
 )
 
 set(HHEADERS
+  include/bcrypt.h
   include/curl_win32.h
   include/ntsecapi.h
   include/schannel.h

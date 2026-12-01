@@ -679,6 +679,49 @@ static void finalize_handshake_state(mock_ctxt_t *ctxt)
   ctxt->stream_sizes.cbBlockSize = 0;
 }
 
+/*
+ * Validate the 5-byte TLS record header prefix.
+ * Returns SEC_E_OK if a complete record is present, SEC_E_INCOMPLETE_MESSAGE
+ * if the prefix is valid but more bytes are needed, or SEC_E_INVALID_TOKEN
+ * if the data cannot be a valid TLS record.
+ */
+static SECURITY_STATUS validate_tls_record_header(const uint8_t *data,
+                                                  size_t len,
+                                                  uint16_t *prec_len)
+{
+  uint16_t rec_len;
+
+  if(len == 0)
+    return SEC_E_INCOMPLETE_MESSAGE;
+
+  /* Valid TLS record content types: 20 (CCS), 21 (alert), 22 (handshake),
+     23 (application_data) */
+  if(data[0] < 20 || data[0] > 23)
+    return SEC_E_INVALID_TOKEN;
+
+  if(len >= 2 && data[1] != 0x03)
+    return SEC_E_INVALID_TOKEN;
+
+  if(len >= 3 && data[2] > 0x04)
+    return SEC_E_INVALID_TOKEN;
+
+  if(len < 5)
+    return SEC_E_INCOMPLETE_MESSAGE;
+
+  rec_len = (uint16_t)((data[3] << 8) | data[4]);
+  /* RFC 5246 maximum TLSCiphertext fragment length is 16384 + 2048 = 18432 */
+  if(rec_len > 18432)
+    return SEC_E_INVALID_TOKEN;
+
+  if(prec_len)
+    *prec_len = rec_len;
+
+  if(len < (size_t)(5 + rec_len))
+    return SEC_E_INCOMPLETE_MESSAGE;
+
+  return SEC_E_OK;
+}
+
 static SECURITY_STATUS do_initialize_security_context(
   PCredHandle phCredential,
   PCtxtHandle phContext,
@@ -856,24 +899,22 @@ static SECURITY_STATUS do_initialize_security_context(
   if(!in_token)
     return SEC_E_INCOMPLETE_MESSAGE;
   else {
-    uint16_t first_len;
+    uint16_t first_len = 0;
+    SECURITY_STATUS hdr_status;
 
     in_data = (const uint8_t *)in_token->pvBuffer;
     in_len = in_token->cbBuffer;
 
-    if(in_len < 5)
-      return SEC_E_INCOMPLETE_MESSAGE;
-
-    first_len = (uint16_t)((in_data[3] << 8) | in_data[4]);
-    if(in_len < (size_t)(5 + first_len))
-      return SEC_E_INCOMPLETE_MESSAGE;
+    hdr_status = validate_tls_record_header(in_data, in_len, &first_len);
+    if(hdr_status != SEC_E_OK)
+      return hdr_status;
 
     /* Parse all contiguous complete records */
-    while(consumed + 5 <= in_len) {
-      uint16_t rec_len = (uint16_t)((in_data[consumed + 3] << 8) |
-                                    in_data[consumed + 4]);
-      if(consumed + 5 + rec_len <= in_len)
-        consumed += 5 + rec_len;
+    while(consumed < in_len) {
+      uint16_t rec_len = 0;
+      if(validate_tls_record_header(in_data + consumed, in_len - consumed,
+                                    &rec_len) == SEC_E_OK)
+        consumed += (size_t)(5 + rec_len);
       else
         break;
     }
@@ -1298,8 +1339,9 @@ static SECURITY_STATUS WINAPI mock_DecryptMessage(
   SecBuffer *in_buf;
   size_t total_len;
   const unsigned char *raw;
-  uint16_t rec_len;
+  uint16_t rec_len = 0;
   size_t full_rec_len;
+  SECURITY_STATUS hdr_status;
   int ret;
   int ssl_err;
   unsigned long i;
@@ -1319,15 +1361,12 @@ static SECURITY_STATUS WINAPI mock_DecryptMessage(
     return SEC_E_INVALID_TOKEN;
 
   total_len = in_buf->cbBuffer;
-  if(total_len < 5)
-    return SEC_E_INCOMPLETE_MESSAGE;
-
   raw = (const unsigned char *)in_buf->pvBuffer;
-  rec_len = (uint16_t)((raw[3] << 8) | raw[4]);
-  full_rec_len = (size_t)5 + rec_len;
+  hdr_status = validate_tls_record_header(raw, total_len, &rec_len);
+  if(hdr_status != SEC_E_OK)
+    return hdr_status;
 
-  if(total_len < full_rec_len)
-    return SEC_E_INCOMPLETE_MESSAGE;
+  full_rec_len = (size_t)5 + rec_len;
 
   /* Check if remote party requested TLS renegotiation (HelloRequest) */
   if(raw[0] == 0x16 && rec_len > 0 && raw[5] == 0x00) {

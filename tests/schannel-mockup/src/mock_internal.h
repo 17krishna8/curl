@@ -48,6 +48,7 @@ DEFINE_STACK_OF(EVP_PKEY)
 #include "sspi.h"
 #include "schannel.h"
 #include "wincrypt.h"
+#include "bcrypt.h"
 
 #ifdef __cplusplus
 extern "C" {

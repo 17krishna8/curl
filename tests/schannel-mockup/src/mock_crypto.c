@@ -896,9 +896,6 @@ void WINAPI CertFreeCertificateChainEngine(HCERTCHAINENGINE hChainEngine)
 
 /* Note: CERT_CHAIN_REVOCATION_CHECK_CHAIN does nothing here, even while this
    option is used by libcurl.
-
-   It also ignores RequestedUsage, which lets a trusted certificate restricted
-   to client authentication pass server verification.
 */
 
 BOOL WINAPI CertGetCertificateChain(HCERTCHAINENGINE hChainEngine,
@@ -921,7 +918,6 @@ BOOL WINAPI CertGetCertificateChain(HCERTCHAINENGINE hChainEngine,
   int chain_len;
   STACK_OF(X509) *verified_chain;
   (void)pTime;
-  (void)pChainPara;
   (void)dwFlags;
   (void)pvReserved;
 
@@ -985,6 +981,26 @@ BOOL WINAPI CertGetCertificateChain(HCERTCHAINENGINE hChainEngine,
   }
 
   X509_STORE_CTX_init(vctx, eng->x509_store, leaf_mc->x509, untrusted);
+
+  if(pChainPara && pChainPara->RequestedUsage.Usage.cUsageIdentifier > 0 &&
+     pChainPara->RequestedUsage.Usage.rgpszUsageIdentifier) {
+    DWORD u;
+    for(u = 0; u < pChainPara->RequestedUsage.Usage.cUsageIdentifier; u++) {
+      const char *oid =
+        pChainPara->RequestedUsage.Usage.rgpszUsageIdentifier[u];
+      if(oid) {
+        if(strcmp(oid, szOID_PKIX_KP_SERVER_AUTH) == 0) {
+          X509_STORE_CTX_set_purpose(vctx, X509_PURPOSE_SSL_SERVER);
+          break;
+        }
+        else if(strcmp(oid, szOID_PKIX_KP_CLIENT_AUTH) == 0) {
+          X509_STORE_CTX_set_purpose(vctx, X509_PURPOSE_SSL_CLIENT);
+          break;
+        }
+      }
+    }
+  }
+
   verify_rc = X509_verify_cert(vctx);
 
   err_status = CERT_TRUST_NO_ERROR;
@@ -1010,6 +1026,9 @@ BOOL WINAPI CertGetCertificateChain(HCERTCHAINENGINE hChainEngine,
     case X509_V_ERR_CERT_SIGNATURE_FAILURE:
     case X509_V_ERR_CERT_UNTRUSTED:
       err_status = CERT_TRUST_IS_NOT_SIGNATURE_VALID;
+      break;
+    case X509_V_ERR_INVALID_PURPOSE:
+      err_status = CERT_TRUST_IS_NOT_VALID_FOR_USAGE;
       break;
     default:
       err_status = CERT_TRUST_IS_UNTRUSTED_ROOT;
