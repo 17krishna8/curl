@@ -77,7 +77,7 @@ CS_1 =
 CS_ = $(CS_0)
 
 unittested:
-	$(CHECKSRC)(cd $(top_builddir) && @PERL@ $(srcdir)/scripts/unittested)
+	$(CHECKSRC)(cd $(top_builddir) && @PERL@ $(srcdir)/scripts/unittested $(top_srcdir))
 
 checksrc:
 	$(CHECKSRC)(@PERL@ $(top_srcdir)/scripts/checksrc.pl -D$(srcdir) -W$(srcdir)/$(BUNDLE).c $(TESTS_C))
