@@ -108,7 +108,7 @@ open(U, "<lib/unitprotos.h");
 while(<U>) {
     if(/^UNITTEST.*[ *!]([a-z_0-9]*)\(/i) {
         $unit{$1} = "unitproto";
-        $unitnum{$1} = "0"; # unkown still
+        $unitnum{$1} = "0"; # unknown still
     }
 }
 close(U);
